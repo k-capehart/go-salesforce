@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strconv"
 	"time"
@@ -203,7 +204,7 @@ func doInsertOne(sf *Salesforce, sObjectName string, record any) (SalesforceResu
 
 	resp, err := doRequest(sf.auth, sf.config, requestPayload{
 		method:   http.MethodPost,
-		uri:      "/sobjects/" + sObjectName,
+		uri:      "/sobjects/" + url.PathEscape(sObjectName),
 		content:  jsonType,
 		body:     string(body),
 		compress: sf.config.compressionHeaders,
@@ -242,7 +243,7 @@ func doUpdateOne(sf *Salesforce, sObjectName string, record any) error {
 
 	_, err = doRequest(sf.auth, sf.config, requestPayload{
 		method:   http.MethodPatch,
-		uri:      "/sobjects/" + sObjectName + "/" + recordId,
+		uri:      "/sobjects/" + url.PathEscape(sObjectName) + "/" + url.PathEscape(recordId),
 		content:  jsonType,
 		body:     string(body),
 		compress: sf.config.compressionHeaders,
@@ -252,6 +253,15 @@ func doUpdateOne(sf *Salesforce, sObjectName string, record any) error {
 	}
 
 	return nil
+}
+
+// upsertOneUri builds the URI used to upsert a single record by external id.
+// Every segment is escaped so that values containing characters such as "/",
+// "?", "#" or "%" cannot alter the request path.
+func upsertOneUri(sObjectName string, fieldName string, externalId string) string {
+	return "/sobjects/" + url.PathEscape(sObjectName) +
+		"/" + url.PathEscape(fieldName) +
+		"/" + url.PathEscape(externalId)
 }
 
 func doUpsertOne(
@@ -281,11 +291,11 @@ func doUpsertOne(
 	var uri string
 	switch typedExternalId := externalIdValue.(type) {
 	case int:
-		uri = "/sobjects/" + sObjectName + "/" + fieldName + "/" + strconv.Itoa(typedExternalId)
+		uri = upsertOneUri(sObjectName, fieldName, strconv.Itoa(typedExternalId))
 	case float64:
-		uri = "/sobjects/" + sObjectName + "/" + fieldName + "/" + strconv.FormatFloat(typedExternalId, 'f', -1, 64)
+		uri = upsertOneUri(sObjectName, fieldName, strconv.FormatFloat(typedExternalId, 'f', -1, 64))
 	case string:
-		uri = "/sobjects/" + sObjectName + "/" + fieldName + "/" + typedExternalId
+		uri = upsertOneUri(sObjectName, fieldName, typedExternalId)
 	default:
 		return SalesforceResult{}, errors.New("external id should be a string or number")
 	}
@@ -323,7 +333,7 @@ func doDeleteOne(sf *Salesforce, sObjectName string, record any) error {
 
 	_, err = doRequest(sf.auth, sf.config, requestPayload{
 		method:   http.MethodDelete,
-		uri:      "/sobjects/" + sObjectName + "/" + recordId,
+		uri:      "/sobjects/" + url.PathEscape(sObjectName) + "/" + url.PathEscape(recordId),
 		content:  jsonType,
 		compress: sf.config.compressionHeaders,
 	})
@@ -400,7 +410,7 @@ func doUpsertCollection(
 	if err != nil {
 		return SalesforceResults{}, err
 	}
-	uri := "/composite/sobjects/" + sObjectName + "/" + fieldName
+	uri := "/composite/sobjects/" + url.PathEscape(sObjectName) + "/" + url.PathEscape(fieldName)
 	return doBatchedRequestsForCollection(sf, http.MethodPatch, uri, batchSize, recordMap)
 }
 
@@ -434,9 +444,9 @@ func doDeleteCollection(
 				return SalesforceResults{}, errors.New("salesforce id not found in object data")
 			}
 			if i == len(batch)-1 {
-				ids = ids + recordId
+				ids = ids + url.QueryEscape(recordId)
 			} else {
-				ids = ids + recordId + ","
+				ids = ids + url.QueryEscape(recordId) + ","
 			}
 		}
 		batchedIds = append(batchedIds, ids)

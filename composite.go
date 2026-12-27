@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 )
 
@@ -228,7 +229,8 @@ func doUpsertComposite(
 		return SalesforceResults{}, err
 	}
 
-	uri := "/services/data/" + apiVersion + "/composite/sobjects/" + sObjectName + "/" + fieldName
+	uri := "/services/data/" + apiVersion + "/composite/sobjects/" +
+		url.PathEscape(sObjectName) + "/" + url.PathEscape(fieldName)
 	compReq, compositeErr := createCompositeRequestForCollection(
 		http.MethodPatch,
 		uri,
@@ -277,9 +279,9 @@ func doDeleteComposite(
 				return SalesforceResults{}, errors.New("salesforce id not found in object data")
 			}
 			if i == len(batch)-1 {
-				ids = ids + recordId
+				ids = ids + url.QueryEscape(recordId)
 			} else {
-				ids = ids + recordId + ","
+				ids = ids + url.QueryEscape(recordId) + ","
 			}
 		}
 

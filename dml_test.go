@@ -1244,3 +1244,173 @@ func Test_mapstructureDecode_CustomTag(t *testing.T) {
 		}
 	})
 }
+
+func Test_doUpsertOne_escapesPathSegments(t *testing.T) {
+	type account struct {
+		ExternalId__c string
+		Name          string
+	}
+
+	tests := []struct {
+		name       string
+		externalId string
+		wantSuffix string
+	}{
+		{name: "slash", externalId: "a/b", wantSuffix: "/sobjects/Account/ExternalId__c/a%2Fb"},
+		{
+			name:       "question_mark",
+			externalId: "a?b=c",
+			wantSuffix: "/sobjects/Account/ExternalId__c/a%3Fb=c",
+		},
+		{name: "hash", externalId: "a#b", wantSuffix: "/sobjects/Account/ExternalId__c/a%23b"},
+		{
+			name:       "percent",
+			externalId: "50%off",
+			wantSuffix: "/sobjects/Account/ExternalId__c/50%25off",
+		},
+		{name: "space", externalId: "a b", wantSuffix: "/sobjects/Account/ExternalId__c/a%20b"},
+		{name: "plain", externalId: "1234", wantSuffix: "/sobjects/Account/ExternalId__c/1234"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server, sfAuth, captured := setupTestServerWithCapture(
+				SalesforceResult{Id: "1234", Errors: []SalesforceErrorMessage{}, Success: true},
+				http.StatusOK,
+			)
+			defer server.Close()
+
+			_, err := doUpsertOne(
+				buildSalesforceStruct(&sfAuth),
+				"Account",
+				"ExternalId__c",
+				account{ExternalId__c: tt.externalId, Name: "test account"},
+			)
+			if err != nil {
+				t.Fatalf("doUpsertOne() error = %v", err)
+			}
+			req := *captured
+			if req == nil {
+				t.Fatal("no request reached the server")
+			}
+			if !strings.HasSuffix(req.RequestURI, tt.wantSuffix) {
+				t.Errorf("request URI = %q, want suffix %q", req.RequestURI, tt.wantSuffix)
+			}
+			if req.URL.RawQuery != "" {
+				t.Errorf(
+					"unexpected query string %q in request URI %q",
+					req.URL.RawQuery,
+					req.RequestURI,
+				)
+			}
+		})
+	}
+}
+
+func Test_doUpdateOne_and_doDeleteOne_escapeRecordId(t *testing.T) {
+	type account struct {
+		Id   string
+		Name string
+	}
+	record := account{Id: "001/abc?x=1", Name: "test account"}
+	wantSuffix := "/sobjects/Account/001%2Fabc%3Fx=1"
+
+	t.Run("update", func(t *testing.T) {
+		server, sfAuth, captured := setupTestServerWithCapture("", http.StatusNoContent)
+		defer server.Close()
+		if err := doUpdateOne(buildSalesforceStruct(&sfAuth), "Account", record); err != nil {
+			t.Fatalf("doUpdateOne() error = %v", err)
+		}
+		if req := *captured; req == nil || !strings.HasSuffix(req.RequestURI, wantSuffix) {
+			t.Errorf("request = %+v, want URI suffix %q", req, wantSuffix)
+		}
+	})
+
+	t.Run("delete", func(t *testing.T) {
+		server, sfAuth, captured := setupTestServerWithCapture("", http.StatusNoContent)
+		defer server.Close()
+		if err := doDeleteOne(buildSalesforceStruct(&sfAuth), "Account", record); err != nil {
+			t.Fatalf("doDeleteOne() error = %v", err)
+		}
+		if req := *captured; req == nil || !strings.HasSuffix(req.RequestURI, wantSuffix) {
+			t.Errorf("request = %+v, want URI suffix %q", req, wantSuffix)
+		}
+	})
+}
+
+func Test_doUpsertCollection_escapesPathSegments(t *testing.T) {
+	type account struct {
+		ExternalId__c string
+	}
+	server, sfAuth, captured := setupTestServerWithCapture(
+		[]SalesforceResult{{Id: "1234", Errors: []SalesforceErrorMessage{}, Success: true}},
+		http.StatusOK,
+	)
+	defer server.Close()
+
+	_, err := doUpsertCollection(
+		buildSalesforceStruct(&sfAuth),
+		"Account",
+		"ExternalId__c",
+		[]account{{ExternalId__c: "1"}},
+		200,
+	)
+	if err != nil {
+		t.Fatalf("doUpsertCollection() error = %v", err)
+	}
+	// plain names must be sent unchanged
+	if req := *captured; req == nil ||
+		!strings.HasSuffix(req.RequestURI, "/composite/sobjects/Account/ExternalId__c") {
+		t.Errorf(
+			"request = %+v, want URI suffix %q",
+			req,
+			"/composite/sobjects/Account/ExternalId__c",
+		)
+	}
+
+	// names containing reserved characters must stay inside their path segment
+	_, err = doUpsertCollection(
+		buildSalesforceStruct(&sfAuth),
+		"My/Object__c",
+		"Ext?Id__c",
+		[]map[string]any{{"Ext?Id__c": "1"}},
+		200,
+	)
+	if err != nil {
+		t.Fatalf("doUpsertCollection() error = %v", err)
+	}
+	wantSuffix := "/composite/sobjects/My%2FObject__c/Ext%3FId__c"
+	if req := *captured; req == nil || !strings.HasSuffix(req.RequestURI, wantSuffix) {
+		t.Errorf("request = %+v, want URI suffix %q", req, wantSuffix)
+	}
+}
+
+func Test_doDeleteCollection_escapesIds(t *testing.T) {
+	type account struct {
+		Id string
+	}
+	server, sfAuth, captured := setupTestServerWithCapture(
+		[]SalesforceResult{{Id: "1234", Errors: []SalesforceErrorMessage{}, Success: true}},
+		http.StatusOK,
+	)
+	defer server.Close()
+
+	_, err := doDeleteCollection(
+		buildSalesforceStruct(&sfAuth),
+		"Account",
+		[]account{{Id: "001&allOrNone=true"}, {Id: "002"}},
+		200,
+	)
+	if err != nil {
+		t.Fatalf("doDeleteCollection() error = %v", err)
+	}
+	req := *captured
+	if req == nil {
+		t.Fatal("no request reached the server")
+	}
+	if got, want := req.URL.Query().Get("ids"), "001&allOrNone=true,002"; got != want {
+		t.Errorf("ids = %q, want %q (request URI %q)", got, want, req.RequestURI)
+	}
+	if got := req.URL.Query().Get("allOrNone"); got != "false" {
+		t.Errorf("allOrNone = %q, want %q (request URI %q)", got, "false", req.RequestURI)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -34,7 +35,7 @@ func newBulkJobQueryIterator(sf *Salesforce, bulkJobId string) (*bulkJobQueryIte
 	}
 	return &bulkJobQueryIterator{
 		auth:   sf.auth,
-		uri:    "/jobs/query/" + bulkJobId + "/results",
+		uri:    "/jobs/query/" + url.PathEscape(bulkJobId) + "/results",
 		config: sf.config,
 	}, nil
 }
