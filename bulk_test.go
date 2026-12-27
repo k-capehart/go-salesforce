@@ -1687,6 +1687,15 @@ func Test_addParametersToBulkQueryURI(t *testing.T) {
 			want: "/jobs/query/123/results/?maxRecords=5000",
 		},
 		{
+			name: "locator_with_reserved_characters",
+			args: args{
+				uri:        "/jobs/query/123/results",
+				locator:    "ab+c/d=&x",
+				maxRecords: 0,
+			},
+			want: "/jobs/query/123/results/?locator=ab%2Bc%2Fd%3D%26x",
+		},
+		{
 			name: "both_locator_and_maxRecords",
 			args: args{
 				uri:        "/jobs/query/123/results",
@@ -1719,6 +1728,70 @@ func Test_addParametersToBulkQueryURI(t *testing.T) {
 			got := addParametersToBulkQueryURI(tt.args.uri, tt.args.locator, tt.args.maxRecords)
 			if got != tt.want {
 				t.Errorf("addParametersToBulkQueryURI() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func Test_bulkJobIdsAreEscapedInRequestURIs(t *testing.T) {
+	uris := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		uris <- r.RequestURI
+		if strings.HasPrefix(r.URL.Path, "/services/data/"+apiVersion+"/jobs/query/") ||
+			strings.HasSuffix(r.URL.EscapedPath(), "/"+successfulResults) {
+			w.Header().Add("Sforce-Numberofrecords", "1")
+			w.Header().Add("Sforce-Locator", "null")
+			_, _ = w.Write([]byte(`"col"` + "\n" + `"row"`))
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer server.Close()
+	sf := buildSalesforceStruct(&authentication{
+		InstanceUrl: server.URL,
+		AccessToken: "accesstokenvalue",
+	})
+	const jobId = "750/abc?x=1"
+	const escapedJobId = "750%2Fabc%3Fx=1"
+	prefix := "/services/data/" + apiVersion
+
+	tests := []struct {
+		name string
+		call func() error
+		want string
+	}{
+		{
+			name: "getJobResults",
+			call: func() error {
+				_, err := getJobResults(sf, ingestJobType, jobId)
+				return err
+			},
+			want: prefix + "/jobs/ingest/" + escapedJobId,
+		},
+		{
+			name: "getBulkJobRecords",
+			call: func() error {
+				_, err := getBulkJobRecords(sf, jobId, successfulResults)
+				return err
+			},
+			want: prefix + "/jobs/ingest/" + escapedJobId + "/" + successfulResults,
+		},
+		{
+			name: "getQueryJobResults",
+			call: func() error {
+				_, err := getQueryJobResults(sf, jobId, "")
+				return err
+			},
+			want: prefix + "/jobs/query/" + escapedJobId + "/results",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := tt.call(); err != nil {
+				t.Fatalf("%s() error = %v", tt.name, err)
+			}
+			if got := <-uris; got != tt.want {
+				t.Errorf("request URI = %q, want %q", got, tt.want)
 			}
 		})
 	}

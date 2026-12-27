@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -784,4 +786,63 @@ func Test_doDeleteComposite(t *testing.T) {
 			}
 		})
 	}
+}
+
+func Test_compositeRequestsEscapeCallerSuppliedValues(t *testing.T) {
+	captured := make(chan compositeRequest, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var req compositeRequest
+		if err := json.Unmarshal(body, &req); err != nil {
+			t.Errorf("could not decode composite request: %v", err)
+		}
+		captured <- req
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(compositeRequestResult{
+			CompositeResponse: []compositeSubRequestResult{{
+				Body: []SalesforceResult{{
+					Id:      "1234",
+					Errors:  []SalesforceErrorMessage{},
+					Success: true,
+				}},
+			}},
+		})
+	}))
+	defer server.Close()
+	sf := buildSalesforceStruct(&authentication{
+		InstanceUrl: server.URL,
+		AccessToken: "accesstokenvalue",
+	})
+
+	t.Run("upsert", func(t *testing.T) {
+		records := []map[string]any{{"Ext?Id__c": "1"}}
+		_, err := doUpsertComposite(sf, "My/Object__c", "Ext?Id__c", records, false, 200)
+		if err != nil {
+			t.Fatalf("doUpsertComposite() error = %v", err)
+		}
+		req := <-captured
+		if len(req.CompositeRequest) != 1 {
+			t.Fatalf("got %d sub requests, want 1", len(req.CompositeRequest))
+		}
+		want := "/services/data/" + apiVersion + "/composite/sobjects/My%2FObject__c/Ext%3FId__c"
+		if got := req.CompositeRequest[0].Url; got != want {
+			t.Errorf("sub request url = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("delete", func(t *testing.T) {
+		records := []map[string]any{{"Id": "001&allOrNone=true"}, {"Id": "002"}}
+		if _, err := doDeleteComposite(sf, "Account", records, false, 200); err != nil {
+			t.Fatalf("doDeleteComposite() error = %v", err)
+		}
+		req := <-captured
+		if len(req.CompositeRequest) != 1 {
+			t.Fatalf("got %d sub requests, want 1", len(req.CompositeRequest))
+		}
+		got := req.CompositeRequest[0].Url
+		want := "?ids=001%26allOrNone%3Dtrue,002&allOrNone=false"
+		if !strings.Contains(got, want) {
+			t.Errorf("sub request url = %q, want it to contain %q", got, want)
+		}
+	})
 }

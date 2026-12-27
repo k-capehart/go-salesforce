@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strconv"
 	"strings"
@@ -135,7 +136,7 @@ func uploadJobData(sf *Salesforce, data string, bulkJob bulkJob) error {
 func getJobResults(sf *Salesforce, jobType string, bulkJobId string) (BulkJobResults, error) {
 	resp, err := doRequest(sf.auth, sf.config, requestPayload{
 		method:   http.MethodGet,
-		uri:      "/jobs/" + jobType + "/" + bulkJobId,
+		uri:      "/jobs/" + jobType + "/" + url.PathEscape(bulkJobId),
 		content:  jsonType,
 		compress: sf.config.compressionHeaders,
 	})
@@ -178,7 +179,7 @@ func getBulkJobRecords(
 ) ([]map[string]any, error) {
 	resp, err := doRequest(sf.auth, sf.config, requestPayload{
 		method:   http.MethodGet,
-		uri:      "/jobs/ingest/" + bulkJobId + "/" + resultType,
+		uri:      "/jobs/ingest/" + url.PathEscape(bulkJobId) + "/" + resultType,
 		content:  jsonType,
 		compress: sf.config.compressionHeaders,
 	})
@@ -290,7 +291,7 @@ func getQueryJobResults(
 	bulkJobId string,
 	locator string,
 ) (bulkJobQueryResults, error) {
-	uri := "/jobs/query/" + bulkJobId + "/results"
+	uri := "/jobs/query/" + url.PathEscape(bulkJobId) + "/results"
 	uri = addParametersToBulkQueryURI(uri, locator, sf.config.bulkQueryMaxRecords)
 	resp, err := doRequest(
 		sf.auth,
@@ -645,7 +646,7 @@ func doQueryBulk(sf *Salesforce, filePath string, query string) error {
 
 func addParametersToBulkQueryURI(uri string, locator string, maxRecords int) string {
 	if locator != "" {
-		uri = uri + "/?locator=" + locator
+		uri = uri + "/?locator=" + url.QueryEscape(locator)
 	}
 	if maxRecords > 0 {
 		if strings.Contains(uri, "?") {
